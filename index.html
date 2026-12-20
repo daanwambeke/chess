@@ -1228,7 +1228,9 @@ $('onName').onchange=()=>store.set('netName',cleanName($('onName').value));
 function loadPeerJS(){
   if(self.Peer)return Promise.resolve();
   const urls=['https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js','https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js'];
-  return new Promise((res,rej)=>{let i=0;const next=()=>{if(i>=urls.length)return rej(new Error('load'));const s=document.createElement('script');s.src=urls[i++];s.crossOrigin='anonymous';s.onload=()=>self.Peer?res():next();s.onerror=next;document.head.appendChild(s)};next()});
+  // fingerprint of the real PeerJS 1.5.4 file (matches cdnjs's published hash): the browser refuses any other file
+  const SRI='sha512-iFU+yF1keEaLDC9HEwPfLMSRaS0unBHE14GEgx6pQKJXjp5v0tvX8xpfp2lgJ62XEjbYp/M5C3CAmej/PWXMyA==';
+  return new Promise((res,rej)=>{let i=0;const next=()=>{if(i>=urls.length)return rej(new Error('load'));const s=document.createElement('script');s.integrity=SRI;s.src=urls[i++];s.crossOrigin='anonymous';s.onload=()=>self.Peer?res():next();s.onerror=next;document.head.appendChild(s)};next()});
 }
 function newCode(){const A='ABCDEFGHJKMNPQRSTUVWXYZ23456789',r=new Uint32Array(6);crypto.getRandomValues(r);return Array.from(r,x=>A[x%A.length]).join('')}
 function netClose(){
