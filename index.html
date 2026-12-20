@@ -774,9 +774,10 @@ const TOGGLES=[
   ['anim','Animate moves','Slide pieces instead of jumping'],
   ['sound','Sound','Clicks for moves, captures and checks'],
   ['autoQueen','Always promote to queen','Skip the promotion picker'],
-  ['premove','Premoves','Queue your next move while the bot is thinking'],
+  ['premove','Premoves','Queue your next move while your opponent is thinking'],
+  ['chatSound','Chat sounds','A chime for new messages in online games'],
 ];
-const SETTINGS=self.SETTINGS=Object.assign({theme:'wood',legal:true,coords:true,last:true,anim:true,sound:true,autoQueen:false,premove:true},store.get('settings',{}));
+const SETTINGS=self.SETTINGS=Object.assign({theme:'wood',legal:true,coords:true,last:true,anim:true,sound:true,autoQueen:false,premove:true,chatSound:true},store.get('settings',{}));
 function applySettings(){
   const t=THEMES.find(x=>x.id===SETTINGS.theme)||THEMES[0],r=document.documentElement.style;
   r.setProperty('--lt',t.lt);r.setProperty('--dk',t.dk);r.setProperty('--frame',t.frame);
@@ -892,8 +893,29 @@ function showOver(rec){
 
 // ---------- Sound (synthesised, no files) ----------
 let actx=null;
+// chat sounds: short note sequences [frequency Hz, start s, length s, volume]
+const CHAT_SFX={
+  chatIn:[[740,0,.09,.14],[988,.09,.16,.14]],      // two-note chime: your friend wrote
+  chatOut:[[520,0,.06,.07]],                         // soft tick: your message went out
+  join:[[523,0,.1,.12],[659,.1,.1,.12],[784,.2,.18,.12]],   // rising: friend connected
+  leave:[[659,0,.12,.12],[440,.12,.22,.12]],         // falling: friend disconnected
+};
 function sound(kind){
   if(self.SETTINGS&&!self.SETTINGS.sound)return;
+  if(CHAT_SFX[kind]){
+    if(self.SETTINGS&&self.SETTINGS.chatSound===false)return;
+    try{
+      actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+      const t0=actx.currentTime;
+      for(const [f,st,len,vol] of CHAT_SFX[kind]){
+        const o=actx.createOscillator(),g=actx.createGain(),t=t0+st;
+        o.type='sine';o.frequency.setValueAtTime(f,t);
+        g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.012);g.gain.exponentialRampToValueAtTime(.0001,t+len);
+        o.connect(g).connect(actx.destination);o.start(t);o.stop(t+len+.02);
+      }
+    }catch(e){}
+    return;
+  }
   try{
     actx=actx||new (window.AudioContext||window.webkitAudioContext)();
     const t=actx.currentTime,o=actx.createOscillator(),g=actx.createGain();
@@ -1281,11 +1303,12 @@ function attach(c){
   c.on('error',()=>{});
 }
 function startOnline(you,tc){
-  if(!NET.started)addChat('',`Connected to ${NET.oppName}. Only chat with people you know.`,false,true);
+  const first=!NET.started;
+  if(first)addChat('',`Connected to ${NET.oppName}. Only chat with people you know.`,false,true);
   else addChat('','New game started.',false,true);
   NET.started=true;NET.want=NET.theyWant=NET.offered=false;
   newGame({mode:'online',you,tc:TCS.find(t=>t.id===tc)||TCS[0],rated:false,coach:false});
-  sound('good');
+  sound(first?'join':'good');
 }
 // every message from the other browser is checked before it is used
 function onNet(d){
@@ -1339,7 +1362,7 @@ function onNetClose(){
   const wasLive=G.mode==='online'&&NET.started&&!G.over;
   NET.conn=null;
   if(!NET.started){onStatus('Your friend disconnected before the game started.');return}
-  addChat('',`${NET.oppName} disconnected.`,false,true);
+  addChat('',`${NET.oppName} disconnected.`,false,true);sound('leave');
   if(wasLive)showNetMsg(`${NET.oppName} left the game.`,[['Claim the win',()=>finish({winner:G.you,reason:'opponent left'})],['Call it a draw',()=>finish({winner:null,reason:'opponent left'})]]);
   else if(G.mode==='online')showNetMsg(`${NET.oppName} has left.`,[]);
 }
@@ -1369,7 +1392,7 @@ function addChat(who,text,me,sys){
   else{row.className=me?'me':'';const b=document.createElement('b');b.textContent=me?'You':who;row.append(b,document.createTextNode(text))}
   log.appendChild(row);while(log.children.length>100)log.firstChild.remove();
   log.scrollTop=log.scrollHeight;
-  if(!me&&!sys)sound('move');
+  if(!sys)sound(me?'chatOut':'chatIn');
 }
 function sendChat(raw){
   const text=cleanChat(raw);if(!text)return;
