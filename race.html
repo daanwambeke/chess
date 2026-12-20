@@ -83,6 +83,7 @@ input[type=text]{background:var(--bg);border:1px solid var(--line);border-radius
 #touch .grp{display:flex;gap:12px;pointer-events:auto}
 #touch button{width:76px;height:76px;border-radius:50%;border:2px solid rgba(255,255,255,.35);background:rgba(20,18,16,.45);color:#fff;font-size:26px;font-weight:700;touch-action:none;user-select:none;-webkit-user-select:none}
 #touch button.on{background:rgba(255,106,61,.6)}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:9;background:rgba(18,16,15,.92);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:10px 16px;font-size:15px;max-width:calc(100% - 32px)}
 #pauseBtn{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:4;min-height:40px;padding:6px 14px;opacity:.8}
 </style>
 </head>
@@ -92,6 +93,7 @@ input[type=text]{background:var(--bg);border:1px solid var(--line);border-radius
 
 <a class="btn back" id="backLink" href="index.html">&#8249; Games</a>
 <button class="btn" id="pauseBtn" hidden aria-label="Pause">&#10074;&#10074;</button>
+<div id="toast" role="status" hidden></div>
 
 <section class="screen" id="scrMenu">
   <div class="panel">
@@ -114,6 +116,7 @@ input[type=text]{background:var(--bg);border:1px solid var(--line);border-radius
       <span><kbd>C</kbd></span><span>Camera</span>
       <span><kbd>Esc</kbd></span><span>Pause</span>
       <span><kbd>M</kbd></span><span>Sound</span>
+      <span><kbd>&#127918;</kbd></span><span>Gamepad works too</span>
     </div>
   </div>
 </section>
@@ -211,6 +214,8 @@ input[type=text]{background:var(--bg);border:1px solid var(--line);border-radius
 const $=id=>document.getElementById(id);
 const TAU=Math.PI*2;
 const clamp=(x,a,b)=>x<a?a:x>b?b:x;
+const REDUCED=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function toast(t){const e=$('toast');e.textContent=t;e.hidden=false;clearTimeout(toast.h);toast.h=setTimeout(()=>e.hidden=true,4200)}
 const wrapAng=a=>{while(a>Math.PI)a-=TAU;while(a<-Math.PI)a+=TAU;return a};
 const store={
   get(k,d){try{const v=localStorage.getItem('race.v1.'+k);return v?JSON.parse(v):d}catch(e){return d}},
@@ -356,8 +361,48 @@ const held=list=>list.some(c=>KEYS.has(c));
 function readKeys(map){
   const m=KEYMAPS[map],t=m.touch?TOUCH:null;
   const h=(list,k)=>held(list)||(t&&t.has(k));
-  return{steer:(h(m.right,'right')?1:0)-(h(m.left,'left')?1:0),thr:h(m.up,'up')?1:0,brk:h(m.down,'down')?1:0,hb:h(m.hb,'hb')?1:0};
+  const k={steer:(h(m.right,'right')?1:0)-(h(m.left,'left')?1:0),thr:h(m.up,'up')?1:0,brk:h(m.down,'down')?1:0,hb:h(m.hb,'hb')?1:0};
+  const p=padFor(map);
+  if(p){const q=readPad(p);k.steer=clamp(k.steer+q.steer,-1,1);k.thr=Math.max(k.thr,q.thr);k.brk=Math.max(k.brk,q.brk);k.hb=Math.max(k.hb,q.hb)}
+  return k;
 }
+// gamepads (standard mapping): RT or A accelerate, LT or X brake, B or RB drift, left stick or d-pad steer, Y camera, Start pause.
+// In menus: d-pad moves between buttons, A presses. With two pads in 2-player mode, pad 1 drives player 1 and pad 2 player 2.
+const PAD={prev:[]};
+const pads=()=>navigator.getGamepads?[...navigator.getGamepads()].filter(p=>p&&p.connected&&p.buttons.length>9):[];
+function padFor(map){const ps=pads();return map==='p2'?ps[1]||null:ps[0]||null}
+function readPad(p){
+  const on=i=>!!(p.buttons[i]&&p.buttons[i].pressed),val=i=>p.buttons[i]?p.buttons[i].value:0;
+  let sx=p.axes[0]||0;sx=Math.abs(sx)<.15?0:Math.sign(sx)*(Math.abs(sx)-.15)/.85;
+  if(on(14))sx=-1;if(on(15))sx=1;
+  const rt=val(7)>.08?val(7):0;
+  return{steer:sx,thr:Math.max(rt,on(0)?1:0),brk:val(6)>.3||on(2)?1:0,hb:on(1)||on(5)?1:0};
+}
+function pollPads(){
+  const ps=pads();
+  ps.forEach((p,i)=>{
+    const now=p.buttons.map(b=>b.pressed),prev=PAD.prev[i]||[],hit=n=>now[n]&&!prev[n];PAD.prev[i]=now;
+    const racing=R&&!R.demo&&R.state!=='done';
+    if(hit(9)&&racing){togglePause();return}
+    if(racing&&!R.paused){
+      if(hit(3)){const v=R.views.length>1?R.views[i]:R.views[0];if(v)v.camMode=(v.camMode+1)%CAMS.length}
+      return;
+    }
+    // menus
+    const dir=hit(13)||hit(15)?1:hit(12)||hit(14)?-1:0;
+    let ay=p.axes[1]||0;const was=PAD['ay'+i]||0;PAD['ay'+i]=Math.abs(ay)>.6?Math.sign(ay):0;
+    const stick=PAD['ay'+i]&&PAD['ay'+i]!==was?PAD['ay'+i]:0;
+    if(dir||stick)padFocus(dir||stick);
+    if(hit(0)){const a=document.activeElement;if(a&&a!==document.body&&a.closest('.screen:not([hidden]),#backLink'))a.click()}
+  });
+}
+function padFocus(d){
+  const list=[...document.querySelectorAll('.screen:not([hidden]) button:not([disabled]),.screen:not([hidden]) input,#backLink:not([hidden])')].filter(e=>e.offsetParent!==null);
+  if(!list.length)return;
+  const i=list.indexOf(document.activeElement);
+  const n=list[i<0?0:(i+d+list.length)%list.length];n.focus();n.scrollIntoView({block:'nearest'});
+}
+addEventListener('gamepadconnected',e=>toast(`Gamepad connected: RT accelerate, LT brake, B drift, Y camera`));
 for(const b of document.querySelectorAll('#touch button')){
   const k=b.dataset.k,on=e=>{e.preventDefault();TOUCH.add(k);b.classList.add('on')},off=e=>{e.preventDefault();TOUCH.delete(k);b.classList.remove('on')};
   b.addEventListener('pointerdown',on);b.addEventListener('pointerup',off);b.addEventListener('pointercancel',off);b.addEventListener('pointerleave',off);
@@ -428,7 +473,7 @@ function newRace(o){
   return race;
 }
 function startRace(o){
-  enginesOff();
+  enginesOff();QUAL.cool=3;
   R=newRace(o);
   hideScreens();
   $('backLink').hidden=!R.demo;$('pauseBtn').hidden=R.demo;
@@ -1066,7 +1111,40 @@ function setupScene(race){
   GL.skid=new T3.InstancedMesh(sg,new T3.MeshBasicMaterial({color:th.scenery==='pines'?'#5a6068':'#111111',transparent:true,opacity:.32,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}),3000);
   GL.skid.count=0;GL.skid.frustumCulled=false;GL.skidN=0;GL.carGroup.add(GL.skid);
   GL.dummy=new T3.Object3D();
+  GL.smoke=makeSmoke(th);GL.carGroup.add(GL.smoke.pts);
   GL.ghostMesh=null;if(race.ghost)makeGhostMesh();
+}
+// tyre smoke and off-track dust: one point cloud (a single draw call), soft round sprites that grow and fade
+const SMOKE_N=420;
+function makeSmoke(th){
+  const geo=new T3.BufferGeometry(),pos=new Float32Array(SMOKE_N*3),sz=new Float32Array(SMOKE_N),al=new Float32Array(SMOKE_N);
+  geo.setAttribute('position',new T3.BufferAttribute(pos,3));geo.setAttribute('size',new T3.BufferAttribute(sz,1));geo.setAttribute('alpha',new T3.BufferAttribute(al,1));
+  const col={trees:'#e4e4e2',rocks:'#d6b387',pines:'#ffffff',city:'#8a909c'}[th.scenery]||'#dddddd';
+  const mat=new T3.ShaderMaterial({
+    uniforms:{uColor:{value:new T3.Color(col)},uVH:{value:400}},
+    vertexShader:'attribute float size;attribute float alpha;uniform float uVH;varying float vA;void main(){vec4 mv=modelViewMatrix*vec4(position,1.0);gl_Position=projectionMatrix*mv;gl_PointSize=size*projectionMatrix[1][1]*uVH/max(1.0,-mv.z);vA=alpha;}',
+    fragmentShader:'uniform vec3 uColor;varying float vA;void main(){vec2 d=gl_PointCoord-0.5;float r=dot(d,d)*4.0;if(r>1.0)discard;float f=1.0-r;gl_FragColor=vec4(uColor,vA*f*f);}',
+    transparent:true,depthWrite:false});
+  const pts=new T3.Points(geo,mat);pts.frustumCulled=false;pts.renderOrder=2;
+  return{pts,pos,sz,al,vel:new Float32Array(SMOKE_N*3),life:new Float32Array(SMOKE_N),max:new Float32Array(SMOKE_N),grow:new Float32Array(SMOKE_N),a0:new Float32Array(SMOKE_N),n:0,dust:th.scenery!=='city'};
+}
+function puff(x,z,vx,vz,size,life,alpha){
+  const S=GL.smoke,i=S.n++%SMOKE_N;
+  S.pos[i*3]=x+(Math.random()-.5)*4;S.pos[i*3+1]=2+Math.random()*2;S.pos[i*3+2]=z+(Math.random()-.5)*4;
+  S.vel[i*3]=vx+(Math.random()-.5)*20;S.vel[i*3+1]=8+Math.random()*10;S.vel[i*3+2]=vz+(Math.random()-.5)*20;
+  S.sz[i]=size;S.grow[i]=size*1.6;S.life[i]=S.max[i]=life;S.a0[i]=alpha;
+}
+function stepSmoke(dt){
+  const S=GL.smoke;if(!S)return;
+  const k=Math.exp(-2.2*dt);
+  for(let i=0;i<SMOKE_N;i++){
+    if(S.life[i]<=0){S.al[i]=0;continue}
+    S.life[i]-=dt;const t=Math.max(0,S.life[i]/S.max[i]);
+    S.pos[i*3]+=S.vel[i*3]*dt;S.pos[i*3+1]+=S.vel[i*3+1]*dt;S.pos[i*3+2]+=S.vel[i*3+2]*dt;
+    S.vel[i*3]*=k;S.vel[i*3+2]*=k;S.sz[i]+=S.grow[i]*dt;
+    S.al[i]=S.a0[i]*t*Math.min(1,(1-t)*8);
+  }
+  const a=S.pts.geometry.attributes;a.position.needsUpdate=a.size.needsUpdate=a.alpha.needsUpdate=true;
 }
 function makeGhostMesh(){
   if(GL.ghostMesh){GL.carGroup.remove(GL.ghostMesh);disposeTree(GL.ghostMesh)}
@@ -1088,7 +1166,15 @@ function syncCars(dt){
       c.skidT=(c.skidT||0)+dt;
       if(c.skidT>.025){c.skidT=0;const fx=Math.cos(c.a),fy=Math.sin(c.a);for(const sd of[-1,1])addSkid(c.x-fx*13-fy*sd*9,c.y-fy*13+fx*sd*9,c.a)}
     }
+    // smoke while sliding, dust when running wide off the asphalt
+    const spd=Math.hypot(c.vx,c.vy),dusty=!!GL.smoke&&c.off&&spd>90&&GL.smoke.dust;
+    if(GL.smoke&&R.state!=='done'&&(c.skidOn&&spd>60||dusty)){
+      c.smokeT=(c.smokeT||0)+dt;
+      if(c.smokeT>.045){c.smokeT=0;const fx=Math.cos(c.a),fy=Math.sin(c.a);
+        for(const sd of[-1,1])puff(c.x-fx*14-fy*sd*9,c.y-fy*14+fx*sd*9,c.vx*.25,c.vy*.25,dusty?11:10,dusty?1.1:1.5,dusty?.55:.5)}
+    }
   }
+  stepSmoke(dt);
   if(GL.ghostMesh&&R.ghost){
     const me=R.views[0].car,f=R.ghost.f,t=(R.state==='countdown'?0:R.t-me.lapStart)*20,i=Math.floor(t),n=f.length/3;
     GL.ghostMesh.visible=i<n-1&&!me.finished;
@@ -1117,7 +1203,8 @@ function viewRects(){
   return W>=H*1.15?[{x:0,y:0,w:W,h:H/2},{x:0,y:H/2,w:W,h:H/2}]:[{x:0,y:0,w:W/2,h:H},{x:W/2,y:0,w:W/2,h:H}];
 }
 function render3D(dt){
-  if(GL.size!==W+'x'+H+'@'+DPR){GL.size=W+'x'+H+'@'+DPR;GL.r.setPixelRatio(DPR);GL.r.setSize(W,H,false)}
+  if(GL.size!==W+'x'+H+'@'+QUAL.pr){GL.size=W+'x'+H+'@'+QUAL.pr;GL.r.setPixelRatio(QUAL.pr);GL.r.setSize(W,H,false)}
+  if(GL.sun&&GL.sun.castShadow!==QUAL.shadows)GL.sun.castShadow=QUAL.shadows;
   syncCars(dt);
   const rects=viewRects();
   GL.r.setScissorTest(rects.length>1);
@@ -1126,6 +1213,7 @@ function render3D(dt){
     updateCam(v,cam,dt,r.w/r.h);v.rect=r;v.cam=cam;
     // a car right in front of the lens would block the view
     for(const c of R.cars)if(c.mesh)c.mesh.visible=c===v.car||Math.hypot(c.x-cam.position.x,c.y-cam.position.z)>(v.camMode===2?30:70);
+    if(GL.smoke)GL.smoke.pts.material.uniforms.uVH.value=r.h*QUAL.pr/2;
     GL.r.setViewport(r.x,H-r.y-r.h,r.w,r.h);GL.r.setScissor(r.x,H-r.y-r.h,r.w,r.h);
     GL.r.render(GL.scene,cam);
   });
@@ -1134,7 +1222,20 @@ function render3D(dt){
 /* ================= HUD (2D overlay) ================= */
 const hud=$('hud'),hx=hud.getContext('2d');
 let W=0,H=0,DPR=1;
-function resize(){DPR=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;hud.width=Math.round(W*DPR);hud.height=Math.round(H*DPR)}
+function resize(){DPR=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;hud.width=Math.round(W*DPR);hud.height=Math.round(H*DPR);QUAL.max=Math.min(COARSE?1.5:2,DPR);QUAL.pr=Math.min(QUAL.pr,QUAL.max)}
+// automatic quality: the 3D view starts at full sharpness (1.5x on phones) and, if frames run slow, renders at a lower
+// resolution and finally drops shadows. The HUD stays sharp. The level reached is remembered for next time, one step up.
+const QUAL={max:2,pr:2,shadows:true,t:0,n:0,cool:3};
+{const m=Math.min(COARSE?1.5:2,devicePixelRatio||1),s=store.get('qual',null);QUAL.max=m;QUAL.pr=s?Math.min(m,s.pr+.25):m;QUAL.shadows=s?s.sh!==false:true}
+function adaptQuality(dt){
+  if(!R||R.paused||R.autopilot||document.hidden){QUAL.t=QUAL.n=0;return}
+  QUAL.t+=dt;QUAL.n++;QUAL.cool-=dt;
+  if(QUAL.t<1.5)return;
+  const avg=QUAL.t/QUAL.n;QUAL.t=QUAL.n=0;
+  if(QUAL.cool>0||avg<1/46)return;
+  if(QUAL.pr>.75)QUAL.pr=Math.max(.75,QUAL.pr-.25);else if(QUAL.shadows)QUAL.shadows=false;else return;
+  QUAL.cool=2.5;store.set('qual',{pr:QUAL.pr,sh:QUAL.shadows});
+}
 addEventListener('resize',resize);resize();
 // ---- HUD: few, large, high-contrast panels in the corners; numbers in fixed-width digits so timers don't jitter ----
 const HUD_FONT='Outfit,system-ui,sans-serif';
@@ -1191,10 +1292,27 @@ function drawSpeedo(c,cx,cy,rad,sc){
   txt(gear,cx,cy-rad*.42,rad*.2,'center','#f2c84b',800);
 }
 const V3=T3?new T3.Vector3():null;
+// faint streaks rushing past the screen edges near top speed
+function speedLines(v,c){
+  const r=v.rect,spd=Math.hypot(c.vx,c.vy),k=clamp((spd-c.spec.maxV*.7)/(c.spec.maxV*.28),0,1);
+  if(REDUCED||R.paused||(v.slk=(v.slk||0)+(k-(v.slk||0))*Math.min(1,FDT*4))<.02)return;
+  const K=v.slk;
+  if(!v.sl)v.sl=Array.from({length:34},()=>({a:Math.random()*TAU,t:Math.random(),w:.6+Math.random()*.8}));
+  const cx=r.x+r.w/2,cy=r.y+r.h*.44,R0=Math.hypot(r.w,r.h)/2;
+  hx.save();hx.beginPath();hx.rect(r.x,r.y,r.w,r.h);hx.clip();hx.lineCap='round';
+  for(const s of v.sl){
+    s.t+=FDT*(1.4+K*1.8)*s.w;if(s.t>1){s.t-=1;s.a=Math.random()*TAU;s.w=.6+Math.random()*.8}
+    const r1=R0*(.55+s.t*.55),r2=r1+R0*(.1+.12*K),ca=Math.cos(s.a),sa=Math.sin(s.a);
+    hx.strokeStyle=`rgba(255,255,255,${(.28*K*Math.sin(s.t*Math.PI)).toFixed(3)})`;hx.lineWidth=(1.2+1.8*K)*s.w;
+    hx.beginPath();hx.moveTo(cx+ca*r1,cy+sa*r1*.8);hx.lineTo(cx+ca*r2,cy+sa*r2*.8);hx.stroke();
+  }
+  hx.restore();
+}
 function drawHud(v){
   const r=v.rect;if(!r)return;
   const{x:vx,y:vy,w:vw,h:vh}=r,c=v.car,sc=clamp(Math.min(vw,vh*1.3)/760,.62,1.2),p=18*sc,touch=COARSE&&!$('touch').hidden;
   if(v.demo)return;
+  speedLines(v,c);
   // name tags over other cars
   if(v.cam)for(const o of R.cars){
     if(o===v.car||!o.mesh||!o.mesh.visible||Math.hypot(o.x-v.cam.position.x,o.y-v.cam.position.z)<110)continue;
@@ -1260,9 +1378,10 @@ function renderHud(){
 }
 
 /* ================= loop ================= */
-let last=performance.now(),acc=0;
+let last=performance.now(),acc=0,FDT=1/60;
 function frame(now){
-  const dt=Math.min(.1,(now-last)/1000);last=now;
+  const dt=Math.min(.1,(now-last)/1000);last=now;FDT=dt;
+  pollPads();adaptQuality(dt);spinPreviews(dt);
   if(R&&!R.paused&&R.state!=='done'){acc+=dt;let n=0;while(acc>=STEP&&n<24){update(STEP);acc-=STEP;n++}if(n>=24)acc=0}
   if(R&&!R.demo)engineUpdate();
   if(R&&R.online&&R.state!=='done'){NET.sendT+=dt;if(NET.sendT>=.05){NET.sendT=0;netTick()}}
@@ -1324,10 +1443,27 @@ function carPreview(cvs,specId,color){
     const fl=new T3.Mesh(new T3.CircleGeometry(40,40).rotateX(-Math.PI/2),sharedMats().blob);fl.position.y=.05;fl.scale.set(1.1,1,.7);PV.scene.add(fl);
     PV.cam.position.set(44,25,47);PV.cam.lookAt(0,5,0);
   }
-  if(PV.car){PV.scene.remove(PV.car);PV.car.traverse(m=>{if(m.geometry)m.geometry.dispose()})}
-  PV.car=carMesh(specId,color);PV.car.rotation.y=.35;PV.scene.add(PV.car);
-  PV.r.render(PV.scene,PV.cam);
+  const car=carMesh(specId,color);car.rotation.y=.35;pvDraw(car,cvs);disposeTree(car);
+}
+function pvDraw(car,cvs){
+  PV.scene.add(car);PV.r.render(PV.scene,PV.cam);PV.scene.remove(car);
   const x=cvs.getContext('2d');x.clearRect(0,0,cvs.width,cvs.height);x.drawImage(PV.r.domElement,0,0,cvs.width,cvs.height);
+}
+// turntable: the selected car of each player slowly rotates in its card
+const SPIN=[];
+function setSpin(pi,cvs,specId,color){
+  if(!GL.ok)return;
+  const old=SPIN[pi];if(old&&old.car)disposeTree(old.car);
+  if(!PV)carPreview(cvs,specId,color);
+  SPIN[pi]={cvs,car:carMesh(specId,color),a:old&&old.cvs===cvs?old.a:.35};
+}
+function spinPreviews(dt){
+  if(!SPIN.length||$('scrSetup').hidden)return;
+  for(const s of SPIN){
+    if(!s||!s.cvs.isConnected)continue;
+    if(!REDUCED)s.a+=dt*.7;
+    s.car.rotation.y=s.a;pvDraw(s.car,s.cvs);
+  }
 }
 function openSetup(mode){
   MODE=mode;
@@ -1355,17 +1491,19 @@ function openSetup(mode){
   const nP=mode==='duo'?2:1;
   for(let pi=0;pi<nP;pi++){
     const P=SET.p[pi],box=document.createElement('div');box.className='player-box';
-    const keys=nP===1?'Arrows or WASD · Space drifts':pi===0?'W A S D · Space drifts · C camera':'Arrow keys · Right Shift drifts · L camera';
+    const keys=nP===1?'Arrows or WASD · Space drifts · or a gamepad':pi===0?'W A S D · Space drifts · C camera · or gamepad 1':'Arrow keys · Right Shift drifts · L camera · or gamepad 2';
     box.innerHTML=`<div class="row" style="justify-content:space-between"><h3>${nP>1?'Player '+(pi+1):'Your car'} <span style="text-transform:none;letter-spacing:0;font-weight:400"> · ${keys}</span></h3>
       <label class="row" style="margin-top:10px"><span class="mute">Name</span><input type="text" maxlength="16" placeholder="${nP>1?'Player '+(pi+1):'You'}" value="${esc(P.name)}"></label></div>
       <div class="pick cars"></div><h3>Colour</h3><div class="swatches"></div>`;
     box.querySelector('input').oninput=e=>{P.name=cleanName(e.target.value);saveSet()};
     const cp=box.querySelector('.cars');
-    const drawAll=()=>{for(const b of cp.children)carPreview(b.querySelector('canvas'),b.dataset.car,COLORS[P.color])};
+    const spinSel=()=>{const b=[...cp.children].find(x=>x.dataset.car===P.car)||cp.children[0];if(b)setSpin(pi,b.querySelector('canvas'),b.dataset.car,COLORS[P.color])};
+    const drawAll=()=>{for(const b of cp.children)carPreview(b.querySelector('canvas'),b.dataset.car,COLORS[P.color]);spinSel()};
     for(const c of CARS){
       const b=document.createElement('button');b.type='button';b.className='opt';b.dataset.car=c.id;b.setAttribute('aria-pressed',c.id===P.car);
       b.innerHTML=`<canvas width="320" height="200"></canvas><b>${c.name}</b><span class="meta">${c.desc}</span>`;
-      b.onclick=()=>{P.car=c.id;saveSet();for(const x of cp.children)x.setAttribute('aria-pressed',x===b)};
+      b.onclick=()=>{P.car=c.id;saveSet();for(const x of cp.children)x.setAttribute('aria-pressed',x===b);
+        const prev=SPIN[pi];if(prev&&prev.cvs!==b.querySelector('canvas')){prev.car.rotation.y=.35;pvDraw(prev.car,prev.cvs)}spinSel()};
       cp.appendChild(b);
     }
     const sw=box.querySelector('.swatches');
