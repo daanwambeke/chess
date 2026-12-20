@@ -188,6 +188,13 @@ body.noco .coord{display:none}
 <div id="vOptions" class="wide" data-view="options" hidden>
   <div class="cardp"><h2 style="margin-bottom:14px">Board colours</h2><div class="themes" id="themes"></div></div>
   <div class="cardp"><h2 style="margin-bottom:8px">Gameplay</h2><div class="setgrid" id="setToggles"></div></div>
+  <div class="cardp" style="display:flex;flex-direction:column;gap:10px">
+    <h2>Debug log</h2>
+    <p style="margin:0;color:var(--mute)">Records moves, clicks, online messages and errors, so bugs can be traced. If something goes wrong, copy the log and paste it to whoever is fixing the game. It contains your game moves, nicknames and chat lengths (never chat text), and stays in this browser.</p>
+    <label class="tog"><input type="checkbox" id="set-debug"><span>Show live debug log during games<small>Also writes it to the browser console (F12)</small></span></label>
+    <div class="row"><button class="btn pri" id="dbgCopy">Copy log</button><button class="btn" id="dbgClear">Clear log</button><span id="dbgCount" style="align-self:center;color:var(--mute)"></span></div>
+    <pre id="dbgAll" style="margin:0;background:var(--bg);border-radius:10px;padding:10px;max-height:320px;overflow:auto;font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+  </div>
 </div>
 <div id="vHistory" class="wide" hidden>
   <div class="cardp">
@@ -250,6 +257,10 @@ body.noco .coord{display:none}
     </div>
     <button class="btn" id="rvNextMistake">Jump to next mistake</button>
   </aside>
+  <div id="dbgLive" hidden style="order:9;grid-column:1/-1;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px">
+    <div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Debug log (live)</h3><button class="btn" id="dbgCopy2">Copy log</button></div>
+    <pre id="dbgTail" style="margin:8px 0 0;max-height:200px;overflow:auto;font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+  </div>
   <aside id="side" hidden>
     <div class="player" id="pTop"><div class="av"></div><div><div class="nm">Black</div><div class="sub"></div></div><div class="clock" hidden></div></div>
     <div id="status">White to move</div>
@@ -683,6 +694,43 @@ return {Pos,START,P,N,B,R,Q,K,W,BL,CAP,EP,CAS,DBL,sqName,sqParse,mFrom,mTo,mProm
 const C=self.ChessCore, {Pos}=C;
 const $=id=>document.getElementById(id);
 
+// ---------- Debug log ----------
+// Keeps the last 600 events (also saved in this browser) so a bug can be traced afterwards.
+const DLOG_KEY='chess.v1.debuglog';
+let DLOG=[];try{DLOG=JSON.parse(localStorage.getItem(DLOG_KEY)||'[]')}catch(e){DLOG=[]}
+if(!Array.isArray(DLOG))DLOG=[];
+let dlogSaveT=0;
+function dstate(){
+  try{
+    return `you=${G.you} turn=${G.pos.turn?'b':'w'} ply=${G.moves.length} view=${G.view} mode=${G.mode} over=${G.over?G.over.reason:'-'} sel=${G.sel>=0?C.sqName(G.sel):'-'} pre=${G.premove?C.sqName(G.premove.from)+C.sqName(G.premove.to):'-'} conn=${typeof NET!=='undefined'&&NET.conn&&NET.conn.open?'open':'closed'}`;
+  }catch(e){return 'state=unavailable'}
+}
+function dlog(cat,msg,extra){
+  const d=new Date(),ts=d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0');
+  let line=`${ts} [${cat}] ${msg}`;
+  if(extra!==undefined){try{line+=' '+(typeof extra==='string'?extra:JSON.stringify(extra)).slice(0,400)}catch(e){}}
+  line+=' | '+dstate();
+  DLOG.push(line);if(DLOG.length>600)DLOG.splice(0,DLOG.length-600);
+  if(self.SETTINGS&&self.SETTINGS.debug)console.debug('[chess]',line);
+  clearTimeout(dlogSaveT);dlogSaveT=setTimeout(()=>{try{localStorage.setItem(DLOG_KEY,JSON.stringify(DLOG))}catch(e){}},cat==='error'?0:400);
+  if(self.renderDebug)self.renderDebug();
+}
+self.dlog=dlog;
+dlog('app','page loaded',navigator.userAgent);
+addEventListener('error',e=>{dlog('error',`${e.message} at ${(e.filename||'').split('/').pop()}:${e.lineno}:${e.colno}`,e.error&&e.error.stack?String(e.error.stack).split('\n').slice(0,4).join(' <- '):undefined);showCrash()});
+addEventListener('unhandledrejection',e=>{dlog('error','unhandled promise: '+(e.reason&&e.reason.message||e.reason),e.reason&&e.reason.stack?String(e.reason.stack).split('\n').slice(0,4).join(' <- '):undefined);showCrash()});
+let crashShown=false;
+function showCrash(){
+  if(crashShown)return;crashShown=true;
+  const t=document.createElement('div');
+  t.setAttribute('role','alert');
+  t.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:100;background:#e5484d;color:#fff;padding:12px 16px;border-radius:12px;font-weight:600;max-width:92vw;box-shadow:0 10px 30px rgba(0,0,0,.5)';
+  t.textContent='Something went wrong. It was written to the debug log (Settings → Debug log).';
+  document.body.appendChild(t);setTimeout(()=>{t.remove();crashShown=false},7000);
+}
+// run a handler and log instead of crashing if it throws
+const safe=(name,fn)=>function(...a){try{return fn.apply(this,a)}catch(err){dlog('error',`${name}: ${err.message}`,String(err.stack||'').split('\n').slice(0,4).join(' <- '));showCrash()}};
+
 // ---------- Piece art (classic Staunton shapes, 45x45) ----------
 function pieceSVG(t,black){
   const F=black?'#1d1a17':'#fbf7f0', S=black?'#0b0908':'#231a14', D=black?'#e9dccb':'#231a14';
@@ -792,6 +840,31 @@ $('themes').onclick=e=>{const b=e.target.closest('.theme');if(b){SETTINGS.theme=
 $('setToggles').onchange=e=>{const k=e.target.dataset.k;if(k){SETTINGS[k]=e.target.checked;applySettings();render()}};
 applySettings();renderOptions();
 
+// ---------- Debug log panels ----------
+$('set-debug').checked=!!SETTINGS.debug;
+$('set-debug').onchange=e=>{SETTINGS.debug=e.target.checked;applySettings();dlog('app',`live debug log ${SETTINGS.debug?'on':'off'}`);renderDebug()};
+let dbgT=0;
+function renderDebug(){
+  clearTimeout(dbgT);
+  dbgT=setTimeout(()=>{
+    $('dbgCount').textContent=`${DLOG.length} entries`;
+    if(!$('vOptions').hidden){const el=$('dbgAll');el.textContent=DLOG.slice(-200).join('\n');el.scrollTop=el.scrollHeight}
+    const live=!!SETTINGS.debug&&!$('vPlay').hidden;
+    $('dbgLive').hidden=!live;
+    if(live){const el=$('dbgTail');el.textContent=DLOG.slice(-40).join('\n');el.scrollTop=el.scrollHeight}
+  },60);
+}
+self.renderDebug=renderDebug;
+async function copyLog(btn){
+  const text=`Chess trainer debug log (${DLOG.length} entries)\n`+DLOG.join('\n');
+  try{await navigator.clipboard.writeText(text);btn.textContent='Copied!'}
+  catch(e){btn.textContent='Copy failed: select the log text and press Ctrl+C';const el=$('dbgAll');el.textContent=DLOG.join('\n')}
+  setTimeout(()=>btn.textContent='Copy log',2500);
+}
+$('dbgCopy').onclick=()=>copyLog($('dbgCopy'));
+$('dbgCopy2').onclick=()=>copyLog($('dbgCopy2'));
+$('dbgClear').onclick=()=>{DLOG.length=0;try{localStorage.removeItem(DLOG_KEY)}catch(e){}dlog('app','log cleared');renderDebug()};
+
 // ---------- Game state ----------
 const G={mode:'bot',bot:BOTS[1],you:'w',tc:TCS[0],rated:true,startFen:C.START,moves:[],sans:[],pos:new Pos(),view:0,flip:false,over:null,sel:-1,legal:[],thinking:false,gameId:0,clock:null,result:null};
 function newGame(opts={}){
@@ -855,6 +928,7 @@ setInterval(()=>{
 
 // ---------- Finishing a game: rating, history, result card ----------
 function finish(over){
+  dlog('game',`game over: ${over.winner?over.winner+' wins':'draw'} by ${over.reason}`);
   G.over=over;G.thinking=false;G.sel=-1;
   let delta=null;
   const score=over.winner===null?0.5:over.winner===G.you?1:0;
@@ -1073,16 +1147,25 @@ function showPanel(which){
 function refresh(anim){G.legal=G.over?[]:G.pos.legal();render(anim);renderMoves();renderSide()}
 
 // ---------- Making moves ----------
-function doMove(m){
+function doMove(m,src='local'){
   if(G.retry!=null){self.retryMove(m);return}
   if(self.lessonMove&&self.lessonMove(m))return;
+  const mover=G.pos.turn?'b':'w';
+  const u0=m?G.pos.uci(m):'(none)';
+  // hard checks: the move must be legal right now, and online you may only move your own colour
+  const legalNow=m?G.pos.legal():[];
+  if(!m||!legalNow.includes(m)){dlog('block',`illegal move ${u0} refused (src=${src})`);refresh();return}
+  if(G.mode==='online'&&src!=='net'&&mover!==G.you){dlog('block',`refused local move ${u0}: it is ${mover}'s turn but you are ${G.you}`);G.sel=-1;refresh();return}
+  if(G.mode==='online'&&src==='net'&&mover===G.you){dlog('block',`refused network move ${u0}: it would move your own colour`);return}
+  G.legal=legalNow;
   G.marks={arrows:[],circles:[]};
   const san=G.pos.san(m,G.legal);
-  const mover=G.pos.turn?'b':'w';
+  dlog('move',`${mover} plays ${san} (${u0}) src=${src}`);
   G.moves.push(G.pos.uci(m));G.sans.push(san);
   G.pos.make(m);G.view=G.moves.length;G.sel=-1;
   chargeClock(mover);
-  if(G.mode==='online'&&mover===G.you)netSend({t:'move',u:G.moves[G.moves.length-1],n:G.moves.length-1,ck:G.clock?G.clock[mover]:null});
+  // the position after the move travels along, so both boards can check they agree
+  if(G.mode==='online'&&mover===G.you)netSend({t:'move',u:G.moves[G.moves.length-1],n:G.moves.length-1,ck:G.clock?G.clock[mover]:null,f:G.pos.fen().split(' ').slice(0,4).join(' ')});
   sound(san.includes('+')||san.includes('#')?'check':C.mFlag(m)&C.CAP?'capture':'move');
   const o=G.pos.outcome();
   refresh(true);
@@ -1091,9 +1174,13 @@ function doMove(m){
   else{saveCurrent();if(G.coach&&G.mode==='bot'&&mover===G.you)coachCheck();else maybeBot()}
 }
 function tryMove(from,to){
-  if(premoveMode()){G.premove={from,to};G.sel=-1;render();return true}
+  if(premoveMode()){G.premove={from,to};G.sel=-1;dlog('input',`premove queued ${C.sqName(from)}${C.sqName(to)}`);render();return true}
+  // always check against the board as it is now, not a saved list
+  const legal=boardPos().legal();
+  if(legal.length!==G.legal.length&&!self.lessonCanMove&&G.retry==null)dlog('warn',`stale legal list (${G.legal.length} saved vs ${legal.length} now): refreshed`);
+  if(!self.lessonCanMove)G.legal=legal;
   const opts=G.legal.filter(m=>C.mFrom(m)===from&&C.mTo(m)===to);
-  if(!opts.length)return false;
+  if(!opts.length){dlog('input',`no legal move ${C.sqName(from)}${C.sqName(to)}`);return false}
   if(opts.length>1){if(SETTINGS.autoQueen)doMove(opts.find(m=>C.mPromo(m)===C.Q));else askPromo(opts);return true}
   doMove(opts[0]);return true;
 }
@@ -1126,13 +1213,18 @@ const MARK_COL=e=>e.shiftKey?'#e5484d':e.ctrlKey||e.metaKey?'#4b8fe0':e.altKey?'
 boardEl.addEventListener('contextmenu',e=>e.preventDefault());
 function clearMarks(){if(G.marks.arrows.length||G.marks.circles.length){G.marks={arrows:[],circles:[]};if(self.drawOverlay)self.drawOverlay()}}
 self.clearMarks=clearMarks;
-boardEl.addEventListener('pointerdown',e=>{
+boardEl.addEventListener('pointerdown',safe('pointerdown',e=>{
   if(e.button===2){markStart=sqFromPoint(e.clientX,e.clientY);if(markStart>=0)boardEl.setPointerCapture(e.pointerId);return}
   if(e.button!==0&&e.pointerType==='mouse')return;
   clearMarks();
-  if(!canMove())return;
-  const s=sqFromPoint(e.clientX,e.clientY);if(s<0)return;
-  const pm=premoveMode(),bp=boardPos(),pc=bp.b[s],mine=pm?(G.you==='w'?0:8):bp.turn;
+  const s=sqFromPoint(e.clientX,e.clientY);
+  const ok=canMove();
+  if(!ok){if(s>=0&&G.mode==='online')dlog('input',`click ${C.sqName(s)} ignored: not allowed to move now`);return}
+  if(s<0)return;
+  const pm=premoveMode(),bp=boardPos(),pc=bp.b[s];
+  // online you can only ever pick up your own colour
+  const mine=pm||G.mode==='online'?(G.you==='w'?0:8):bp.turn;
+  if(G.mode==='online')dlog('input',`click ${C.sqName(s)} piece=${pc?(pc&8?'b':'w')+'pnbrqk'[(pc&7)-1]:'none'} premove=${pm}`);
   if(G.sel>=0&&s!==G.sel&&!(pm&&pc&&(pc&8)===mine)&&tryMove(G.sel,s))return;
   if(pm&&G.premove){G.premove=null}
   if(pc&&(pc&8)===mine){
@@ -1142,14 +1234,14 @@ boardEl.addEventListener('pointerdown',e=>{
     drag={s,w,moved:false,x:e.clientX,y:e.clientY};
     boardEl.setPointerCapture(e.pointerId);
   }else{G.sel=-1;render()}
-});
+}));
 boardEl.addEventListener('pointermove',e=>{
   if(!drag)return;
   if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;
   if(!drag.moved){drag.moved=true;ghost.style.display='block';const el=sqs[toIdx(drag.s)].querySelector('.pc');if(el)el.style.opacity='.25'}
   ghost.style.left=e.clientX-drag.w/2+'px';ghost.style.top=e.clientY-drag.w/2+'px';
 });
-boardEl.addEventListener('pointerup',e=>{
+boardEl.addEventListener('pointerup',safe('pointerup',e=>{
   if(e.button===2){
     const s=sqFromPoint(e.clientX,e.clientY),f=markStart;markStart=-1;
     if(f<0||s<0)return;
@@ -1163,9 +1255,11 @@ boardEl.addEventListener('pointerup',e=>{
   const d=drag;drag=null;ghost.style.display='none';
   if(!d.moved)return;
   const s=sqFromPoint(e.clientX,e.clientY);
+  // re-check on drop: the turn may have changed while the piece was being dragged
+  if(G.mode==='online'&&!premoveMode()&&oppTurn()){dlog('input',`drop ${C.sqName(d.s)}→${s>=0?C.sqName(s):'off'} ignored: turn changed during drag`);render();return}
   if(s>=0&&s!==d.s&&tryMove(d.s,s))return;
   render();
-});
+}));
 boardEl.addEventListener('pointercancel',()=>{drag=null;ghost.style.display='none';render()});
 
 // ---------- Controls ----------
@@ -1260,7 +1354,31 @@ function netClose(){
   Object.assign(NET,{peer:null,conn:null,code:'',want:false,theyWant:false,offered:false,started:false});
   $('onCodeBox').hidden=true;$('chatLog').textContent='';
 }
-const netSend=o=>{try{if(NET.conn&&NET.conn.open)NET.conn.send(o)}catch(e){}};
+const netSend=o=>{
+  const open=!!(NET.conn&&NET.conn.open);
+  dlog('net-out',`${o.t}${open?'':' (NOT SENT: connection closed)'}`,o.t==='chat'?{len:(o.m||'').length}:o);
+  try{if(open)NET.conn.send(o)}catch(e){dlog('error','send failed: '+e.message)}
+};
+const shortFen=p=>p.fen().split(' ').slice(0,4).join(' ');
+// the game creator's board is the reference: if the boards disagree, the creator sends the full game
+function sendSync(why){
+  if(!NET.host){netSend({t:'sync-req',why});return}
+  dlog('sync',`sending full game to friend (${why})`);
+  netSend({t:'sync',v:1,moves:G.moves.slice(),you:G.you==='w'?'b':'w',over:!!G.over});
+}
+function applySync(d){
+  if(NET.host||!Array.isArray(d.moves)||d.moves.length>600||!['w','b'].includes(d.you))return dlog('sync','bad sync message ignored');
+  const p=new Pos(C.START),sans=[];
+  for(const u of d.moves){
+    if(typeof u!=='string'||!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u))return dlog('sync','sync rejected: bad move text');
+    const m=p.fromUci(u);if(!m)return dlog('sync',`sync rejected: illegal move ${u}`);
+    sans.push(p.san(m));p.make(m);
+  }
+  if(d.you!==G.you)dlog('sync',`COLOUR FIX: you were ${G.you}, creator says ${d.you}`);
+  dlog('sync',`board replaced with creator's: ${d.moves.length} moves (was ${G.moves.length})`);
+  G.you=d.you;G.flip=d.you==='b';G.startFen=C.START;G.pos=p;G.moves=d.moves.slice();G.sans=sans;G.view=G.moves.length;G.sel=-1;G.premove=null;
+  refresh();showNetMsg('Your boards got out of step and were re-synced from the game creator.',[]);
+}
 const onStatus=t=>{$('onStatus').textContent=t};
 const NO_RTC='Online play needs a normal browser tab. It is blocked inside the claude.ai preview: open the downloaded file or your hosted copy instead.';
 async function netPrepare(){
@@ -1297,13 +1415,15 @@ async function netJoin(){
 }
 function attach(c){
   NET.conn=c;
-  c.on('open',()=>{if(!NET.host)netSend({t:'hello',v:1,name:myName()})});
-  c.on('data',onNet);
-  c.on('close',onNetClose);
-  c.on('error',()=>{});
+  dlog('net',`connection ${NET.host?'from friend':'to game'} created`);
+  c.on('open',safe('conn-open',()=>{dlog('net','connection open');if(!NET.host)netSend({t:'hello',v:1,name:myName()})}));
+  c.on('data',safe('onNet',onNet));
+  c.on('close',safe('conn-close',()=>{dlog('net','connection closed');onNetClose()}));
+  c.on('error',e=>dlog('error','connection error: '+(e&&e.type||e&&e.message||e)));
 }
 function startOnline(you,tc){
   const first=!NET.started;
+  dlog('game',`${first?'online game starts':'rematch starts'}: you play ${you==='w'?'White':'Black'}, clock ${tc}, you are the ${NET.host?'creator':'joiner'}`);
   if(first)addChat('',`Connected to ${NET.oppName}. Only chat with people you know.`,false,true);
   else addChat('','New game started.',false,true);
   NET.started=true;NET.want=NET.theyWant=NET.offered=false;
@@ -1313,10 +1433,14 @@ function startOnline(you,tc){
 // every message from the other browser is checked before it is used
 function onNet(d){
   const now=Date.now();NET.hits=NET.hits.filter(t=>now-t<5000);NET.hits.push(now);
-  if(NET.hits.length>40)return; // flooding: ignore
-  if(!d||typeof d!=='object'||typeof d.t!=='string')return;
+  if(NET.hits.length>40){if(NET.hits.length===41)dlog('net-in','flooding: messages dropped');return} // flooding: ignore
+  if(!d||typeof d!=='object'||typeof d.t!=='string'){dlog('net-in','malformed message ignored');return}
+  dlog('net-in',d.t,d.t==='chat'?{len:String(d.m||'').length}:d);
   const oppColor=G.you==='w'?'b':'w',live=G.mode==='online'&&NET.started&&!G.over;
+  const ignore=why=>dlog('ignored',`${d.t}: ${why}`);
   switch(d.t){
+    case 'sync-req':if(NET.host&&NET.started)sendSync('friend asked: '+cleanName(d.why));return;
+    case 'sync':applySync(d);return;
     case 'hello':{
       if(!NET.host||NET.started||d.v!==1)return;
       NET.oppName=cleanName(d.name)||'Friend';
@@ -1330,10 +1454,14 @@ function onNet(d){
       startOnline(d.you,d.tc);return;
     }
     case 'move':{
-      if(!live||typeof d.u!=='string'||!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(d.u)||d.n!==G.moves.length)return;
-      if((G.pos.turn?'b':'w')!==oppColor)return;
-      const m=G.pos.fromUci(d.u);if(!m)return; // illegal moves are ignored
-      G.view=G.moves.length;G.legal=G.pos.legal();doMove(m);
+      if(!live)return ignore(G.mode!=='online'?'not in an online game':!NET.started?'game not started':'game is over');
+      if(typeof d.u!=='string'||!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(d.u))return ignore('bad move text');
+      if(d.n!==G.moves.length){ignore(`move number ${d.n} but board is at ${G.moves.length}`);sendSync('move number mismatch');return}
+      if((G.pos.turn?'b':'w')!==oppColor){ignore(`it is ${G.pos.turn?'b':'w'} to move, friend plays ${oppColor}`);sendSync('wrong side to move');return}
+      const m=G.pos.fromUci(d.u);
+      if(!m){ignore(`illegal here: ${d.u}`);sendSync('illegal move received');return}
+      G.view=G.moves.length;G.legal=G.pos.legal();doMove(m,'net');
+      if(typeof d.f==='string'&&d.f!==shortFen(G.pos)){dlog('DESYNC',`boards differ after ${d.u}`,{mine:shortFen(G.pos),friend:d.f});sendSync('positions differ')}
       if(G.clock&&d.ck&&Number.isFinite(d.ck)){G.clock[oppColor]=Math.max(0,Math.min(d.ck,G.clock[oppColor]+2000));renderClocks()}
       playPremove();return;
     }
@@ -1367,6 +1495,7 @@ function onNetClose(){
   else if(G.mode==='online')showNetMsg(`${NET.oppName} has left.`,[]);
 }
 function netRematch(){
+  dlog('game',`rematch clicked (friend already asked: ${NET.theyWant})`);
   if(!NET.conn){showNetMsg('Your friend is no longer connected. Create a new game from the setup screen.',[]);return}
   netSend({t:'rematch'});
   if(NET.theyWant){startOnline(G.you==='w'?'b':'w',G.tc.id);return}
@@ -1405,6 +1534,9 @@ $('chatQuick').onclick=e=>{const b=e.target.closest('[data-q]');if(b)sendChat(QU
 $('chatMute').onchange=()=>addChat('',$('chatMute').checked?'Chat muted. Your friend\'s messages are hidden.':'Chat unmuted.',false,true);
 // keep chat typing from moving through the game with arrow keys
 $('chatIn').addEventListener('keydown',e=>e.stopPropagation());
+
+// for the browser console (F12): chessDebug.state(), chessDebug.log(), chessDebug.send({...}) to test how the other side copes
+self.chessDebug={state:dstate,log:()=>DLOG.slice(),fen:()=>G.pos.fen(),send:o=>{dlog('debug','hand-made message sent',o);try{NET.conn&&NET.conn.send(o)}catch(e){}}};
 
 $('onCreate').onclick=netCreate;
 $('onJoin').onclick=netJoin;
@@ -1585,6 +1717,7 @@ function showView(v){
   for(const x of document.querySelectorAll('[data-view]'))x.hidden=x.dataset.view!==v;
   if(v==='history')renderHistory();
   if(v==='learn')renderLearn();
+  renderDebug();
   if(location.hash.slice(1)!==v&&(location.hash||v!=='play'))history.replaceState(null,'','#'+v);
 }
 self.showView=showView;
