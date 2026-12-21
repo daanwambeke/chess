@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Game room</title>
-<meta name="description" content="Pick a game: Chess trainer or Slipstream, a 3D racing game with tracks, cars, leaderboards and multiplayer.">
+<meta name="description" content="Pick a game: Chess trainer, Slipstream, a 3D racing game, or Emberwood, a survival game in a dark forest.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -37,6 +37,7 @@ h1 span{color:var(--hot)}
 .play{display:inline-flex;align-items:center;gap:8px;font-weight:700;padding:10px 18px;border-radius:12px;background:var(--ink);color:var(--bg)}
 .card.chess .play{background:var(--acc);color:#062421}
 .card.race .play{background:var(--hot);color:#1a0a04}
+.card.ember .play{background:#ffb347;color:#251300}
 footer{margin-top:40px;color:var(--mute);font-size:14px}
 @media (prefers-reduced-motion:reduce){.card{transition:none}.card:hover{transform:none}}
 </style>
@@ -85,10 +86,27 @@ footer{margin-top:40px;color:var(--mute);font-size:14px}
         <rect width="320" height="160" fill="url(#fade)" opacity=".7"/>
       </svg>
       <div class="body">
-        <div class="title"><h2>Slipstream</h2><span class="badge new">New</span></div>
+        <div class="title"><h2>Slipstream</h2><span class="badge">Racing</span></div>
         <p>3D racing with a chase camera. Pick a car and a track, beat the AI drivers, chase your ghost, or race friends.</p>
         <ul class="chips"><li>4 tracks</li><li>5 cars</li><li>Leaderboards</li><li>Split screen or online</li></ul>
         <div class="foot"><span class="stat" id="raceStat">Not raced yet</span><span class="play">Race &#8250;</span></div>
+      </div>
+    </a>
+
+    <a class="card ember" href="ember.html">
+      <svg class="art" viewBox="0 0 320 160" aria-hidden="true">
+        <defs><radialGradient id="lamp" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffcf7a"/><stop offset=".3" stop-color="#b8742c"/><stop offset=".7" stop-color="#4a3420" stop-opacity=".7"/><stop offset="1" stop-color="#0a0e1a" stop-opacity="0"/></radialGradient></defs>
+        <rect width="320" height="160" fill="#0a0e1a"/>
+        <ellipse cx="166" cy="104" rx="120" ry="66" fill="url(#lamp)"/>
+        <g fill="#05070d"><path d="M36 160 44 20 30 0h10l8 18L58 0h8L54 30l6 130z"/><path d="M262 160l4-104-18-26 6-4 14 20 4-46h8l-2 60 20-22 5 5-25 32 6 85z"/><path d="M104 122l5-74-10-18 5-2 8 13 3-25h4l-1 40 10-10 3 3-13 16 5 57z"/></g>
+        <path d="M156 126l14-38 14 38z" fill="#c8502e"/><circle cx="170" cy="86" r="7" fill="#f0c9a0"/><path d="M158 82l12-18 12 18z" fill="#7a2f1b"/><path d="M190 126V80h10" fill="none" stroke="#5f452e" stroke-width="2.500"/><circle cx="200" cy="87" r="12" fill="#ffcf7a" opacity=".35"/><circle cx="200" cy="87" r="5" fill="#fff0c0"/>
+        <g fill="#ffd36b"><circle cx="76" cy="60" r="2"/><circle cx="83" cy="60" r="2"/><circle cx="238" cy="42" r="2"/><circle cx="245" cy="42" r="2"/><circle cx="18" cy="104" r="2"/><circle cx="25" cy="104" r="2"/><circle cx="300" cy="112" r="2"/><circle cx="307" cy="112" r="2"/></g><g fill="#ff6b6b"><circle cx="136" cy="26" r="1.800"/><circle cx="142" cy="26" r="1.800"/><circle cx="226" cy="146" r="1.800"/><circle cx="232" cy="146" r="1.800"/></g>
+      </svg>
+      <div class="body">
+        <div class="title"><h2>Emberwood</h2><span class="badge new">New</span></div>
+        <p>Survive a night in a dark forest. Your lantern only hits what it lights, so keep it burning from bonfire to bonfire.</p>
+        <ul class="chips"><li>8-minute runs</li><li>6 weapons that evolve</li><li>5 nights</li><li>2 players, one keyboard</li></ul>
+        <div class="foot"><span class="stat" id="emberStat">Not played yet</span><span class="play">Play &#8250;</span></div>
       </div>
     </a>
   </main>
@@ -103,6 +121,9 @@ if(chess&&Array.isArray(chess.games)&&chess.games.length)
 const race=read('race.v1.stats');
 if(race&&race.races>0)
   document.getElementById('raceStat').innerHTML=`<b>${race.races|0}</b> race${race.races===1?'':'s'} · <b>${race.wins|0}</b> win${race.wins===1?'':'s'}`;
+const ember=read('ember.v1.save');
+if(ember&&ember.runs>0)
+  document.getElementById('emberStat').innerHTML=`<b>${ember.runs|0}</b> run${ember.runs===1?'':'s'} · <b>${ember.wins|0}</b> dawn${ember.wins===1?'':'s'}`;
 </script>
 </body>
 </html>
